@@ -147,6 +147,7 @@ function parseWeekdays(clause){
     const idx = WDCHARS.indexOf(clause[i]);
     if (idx < 0) continue;
     if (i > 0 && /[0-9]/.test(clause[i-1])) continue; // 6月 / 20日
+    if (clause[i] === '日' && i > 0 && /[曜祝]/.test(clause[i-1])) continue; // 曜日・祝日の「日」を誤検出しない
     const nx = clause[i+1];
     if (nx === '曜' || nx === undefined || /[月火水木金土日はと・0-9な]/.test(nx)) days.add(idx);
   }
@@ -184,6 +185,9 @@ function parseNL(input, now){
   const exclusions = []; // {month|null, day}
   const clauses = text.split(/[、。,;\n]/).filter(Boolean);
   const rules = {}; let holidayRule = null; let usedHeijitsu = false;
+  // 「明日以降／今日から」は実日付基準だが、文中で指定された基準月より前になる場合はその月の1日にする
+  // （例: 今日=7/22に「8月の明日以降の平日」と書いても7月には落とさない）
+  const clampToBase = s => (s.y < baseYear || (s.y === baseYear && s.m < baseMonth)) ? { y: baseYear, m: baseMonth, d: 1 } : s;
   for (let cl of clauses) {
     let m;
     // 除外日: 「18日は除く」「6月18日と25日は除外」（「木曜はなし」とは区別）
@@ -195,10 +199,10 @@ function parseNL(input, now){
     // 開始: 明日以降／今日から／N(月N)日以降・から
     if ((m = cl.match(/明日(?:以降|から)/))) {
       const d = new Date(now); d.setDate(d.getDate() + 1);
-      start = { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() };
+      start = clampToBase({ y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() });
       cl = cl.replace(m[0], '');
     } else if ((m = cl.match(/今日(?:以降|から)/))) {
-      start = { y: now.getFullYear(), m: now.getMonth() + 1, d: now.getDate() };
+      start = clampToBase({ y: now.getFullYear(), m: now.getMonth() + 1, d: now.getDate() });
       cl = cl.replace(m[0], '');
     }
     if ((m = cl.match(/(?:(\d{1,2})月の?)?(\d{1,2})日(?:以降|から)/))) {
