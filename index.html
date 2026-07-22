@@ -155,6 +155,7 @@ function parseWeekdays(clause){
 }
 function parseTimes(clause){
   if (/なし|除外|除く|休み/.test(clause)) return { type: 'off' };
+  const isPM = /午後/.test(clause); // 「午後7時」を19時として扱う
   const times = [];
   const re = /(\d{1,2})(?:時半|時(\d{1,2})分|:(\d{2})|時)/g;
   let m;
@@ -163,6 +164,7 @@ function parseTimes(clause){
     if (m[0].includes('時半')) min = 30;
     else if (m[2] !== undefined) min = +m[2];
     else if (m[3] !== undefined) min = +m[3];
+    if (isPM && h >= 1 && h <= 11) h += 12;
     if (h >= 0 && h <= 29) times.push(String(h).padStart(2,'0') + ':' + String(min).padStart(2,'0'));
   }
   if (times.length) return { type: 'times', times };
@@ -173,11 +175,33 @@ function parseTimes(clause){
 }
 function parseNL(input, now){
   now = now || new Date();
-  const text = normalize(input);
-  // 基準の年月（最初に出てくる「N月」）
+  let text = normalize(input);
+  // 第N曜日: 「第2水曜日」「第2・4金曜日」等。第Nを取り除いて通常の曜日句に変換し、
+  // 該当週以外の出現は後段でexclusionsに展開する。「,」は節区切りと衝突するため分割前に処理する
+  const nthByDay = {}; // 曜日idx -> Set(第何週か)
+  text = text.replace(/第([0-9、,・]+)(?:週)?([月火水木金土日])曜日?/g, (whole, weeksStr, wchar) => {
+    const weeks = [...new Set(weeksStr.split(/[、,・]/).map(Number).filter(n => n >= 1 && n <= 5))];
+    const dIdx = WDCHARS.indexOf(wchar);
+    if (weeks.length && dIdx >= 0) {
+      if (!nthByDay[dIdx]) nthByDay[dIdx] = new Set();
+      weeks.forEach(w => nthByDay[dIdx].add(w));
+    }
+    return wchar + '曜日';
+  });
+  // 基準の年月（最初に出てくる「N月」。「来月・再来月・今月」の相対指定も対応）
   let baseYear = null, baseMonth = null;
-  const ym = text.match(/(?:(\d{4})年)?(\d{1,2})月(?!曜)/);
-  if (ym) { baseMonth = +ym[2]; if (ym[1]) baseYear = +ym[1]; }
+  if (/再来月/.test(text)) {
+    const d = new Date(now.getFullYear(), now.getMonth() + 2, 1);
+    baseYear = d.getFullYear(); baseMonth = d.getMonth() + 1;
+  } else if (/来月/.test(text)) {
+    const d = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+    baseYear = d.getFullYear(); baseMonth = d.getMonth() + 1;
+  } else if (/今月/.test(text)) {
+    baseYear = now.getFullYear(); baseMonth = now.getMonth() + 1;
+  } else {
+    const ym = text.match(/(?:(\d{4})年)?(\d{1,2})月(?!曜)/);
+    if (ym) { baseMonth = +ym[2]; if (ym[1]) baseYear = +ym[1]; }
+  }
   if (baseMonth === null) baseMonth = now.getMonth() + 1;
   if (baseYear === null) { baseYear = now.getFullYear(); if (baseMonth < now.getMonth() + 1) baseYear++; }
 
@@ -231,6 +255,22 @@ function parseNL(input, now){
   if (!end) end = { y: start.y, m: start.m, d: new Date(start.y, start.m, 0).getDate() };
   if (end.m < start.m) end.y = start.y + 1; // 年跨ぎ（12月→1月など）
   else end.y = start.y;
+  // 第N曜日: 期間内の対象曜日のうち、指定週以外の出現を除外日として展開する
+  for (const dIdxStr of Object.keys(nthByDay)) {
+    const dIdx = +dIdxStr, weeks = nthByDay[dIdxStr];
+    let y = start.y, mo = start.m;
+    while (y < end.y || (y === end.y && mo <= end.m)) {
+      const daysInMonth = new Date(y, mo, 0).getDate();
+      let occurrence = 0;
+      for (let d = 1; d <= daysInMonth; d++) {
+        if (new Date(y, mo - 1, d).getDay() === dIdx) {
+          occurrence++;
+          if (!weeks.has(occurrence)) exclusions.push({ month: mo, day: d });
+        }
+      }
+      mo++; if (mo > 12) { mo = 1; y++; }
+    }
+  }
   // 「祝日もいれて」のように時間指定がない祝日句は、他の曜日ルールを継承
   if (holidayRule && holidayRule.type === 'none') {
     const r0 = Object.values(rules).find(r => r.type !== 'off');
@@ -295,7 +335,11 @@ function applyNL(){
     $('wdC'+wd).checked = !!r && r.type !== 'off';
     $('wdT'+wd).value = !r ? '' : r.type==='times' ? r.times.join(',') : r.type==='slots' ? r.slots.join(',') : '';
   }
-  if (p.holidayRule){
+  if (p.holidayRule && p.holidayRule.type === 'off'){
+    // 「祝日は除く／なし」は個別設定(空)ではなく「除外する」に反映する
+    $('holSel').value = 'exclude';
+    $('holTime').style.display = 'none';
+  } else if (p.holidayRule){
     $('holSel').value = 'custom';
     $('holTime').style.display = '';
     $('holTime').value = p.holidayRule.type==='times' ? p.holidayRule.times.join(',') :
