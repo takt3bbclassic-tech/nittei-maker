@@ -189,7 +189,7 @@ function parseNL(input, now){
     return wchar + '曜日';
   });
   // 基準の年月（最初に出てくる「N月」。「来月・再来月・今月」の相対指定も対応）
-  let baseYear = null, baseMonth = null;
+  let baseYear = null, baseMonth = null, baseMonthIsEndMarker = false;
   if (/再来月/.test(text)) {
     const d = new Date(now.getFullYear(), now.getMonth() + 2, 1);
     baseYear = d.getFullYear(); baseMonth = d.getMonth() + 1;
@@ -199,8 +199,17 @@ function parseNL(input, now){
   } else if (/今月/.test(text)) {
     baseYear = now.getFullYear(); baseMonth = now.getMonth() + 1;
   } else {
-    const ym = text.match(/(?:(\d{4})年)?(\d{1,2})月(?!曜)/);
-    if (ym) { baseMonth = +ym[2]; if (ym[1]) baseYear = +ym[1]; }
+    // 「9月まで」のような終了指定の月は基準月として採用しない（「明日から9月まで」で
+    // 明日以降が9月にクランプされてしまうのを防ぐ）。他に候補がなければ最後の手段として使う。
+    const re = /(?:(\d{4})年)?(\d{1,2})月(?!曜)/g;
+    let mm, firstMatch = null, chosenMatch = null;
+    while ((mm = re.exec(text))) {
+      if (!firstMatch) firstMatch = mm;
+      const after = text.slice(mm.index + mm[0].length);
+      if (!/^(?:の?\d{1,2}日)?まで|^末まで/.test(after)) { chosenMatch = mm; break; }
+    }
+    const ym = chosenMatch || firstMatch;
+    if (ym) { baseMonth = +ym[2]; if (ym[1]) baseYear = +ym[1]; baseMonthIsEndMarker = !chosenMatch; }
   }
   if (baseMonth === null) baseMonth = now.getMonth() + 1;
   if (baseYear === null) { baseYear = now.getFullYear(); if (baseMonth < now.getMonth() + 1) baseYear++; }
@@ -210,8 +219,9 @@ function parseNL(input, now){
   const clauses = text.split(/[、。,;\n]/).filter(Boolean);
   const rules = {}; let holidayRule = null; let usedHeijitsu = false;
   // 「明日以降／今日から」は実日付基準だが、文中で指定された基準月より前になる場合はその月の1日にする
-  // （例: 今日=7/22に「8月の明日以降の平日」と書いても7月には落とさない）
-  const clampToBase = s => (s.y < baseYear || (s.y === baseYear && s.m < baseMonth)) ? { y: baseYear, m: baseMonth, d: 1 } : s;
+  // （例: 今日=7/22に「8月の明日以降の平日」と書いても7月には落とさない）。
+  // ただし基準月が「〜まで」の終了指定由来のときはクランプしない（「明日から9月まで」対策）
+  const clampToBase = s => (!baseMonthIsEndMarker && (s.y < baseYear || (s.y === baseYear && s.m < baseMonth))) ? { y: baseYear, m: baseMonth, d: 1 } : s;
   for (let cl of clauses) {
     let m;
     // 除外日: 「18日は除く」「6月18日と25日は除外」（「木曜はなし」とは区別）
@@ -233,9 +243,13 @@ function parseNL(input, now){
       start = { y: baseYear, m: m[1] ? +m[1] : baseMonth, d: +m[2] };
       cl = cl.replace(m[0], '');
     }
-    // 終了: N月N日まで／N日まで／N月まで
+    // 終了: N月N日まで／N日まで／N月まで／N月末まで・N末まで（月の字省略も可）
     if ((m = cl.match(/(?:(\d{1,2})月の?)?(\d{1,2})日まで/))) {
       end = { y: baseYear, m: m[1] ? +m[1] : baseMonth, d: +m[2] };
+      cl = cl.replace(m[0], '');
+    } else if ((m = cl.match(/(\d{1,2})?月?末まで/))) {
+      const mo = m[1] ? +m[1] : baseMonth;
+      end = { y: baseYear, m: mo, d: new Date(baseYear, mo, 0).getDate() };
       cl = cl.replace(m[0], '');
     } else if ((m = cl.match(/(\d{1,2})月まで/))) {
       const mo = +m[1];
