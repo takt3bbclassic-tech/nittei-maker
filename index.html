@@ -39,6 +39,9 @@ table.wd input[type=text]{padding:6px 8px;font-size:15px}
 .err{color:var(--danger);font-size:.85rem;margin-top:8px;white-space:pre-wrap}
 .ok{color:var(--accent2);font-size:.85rem;margin-top:6px}
 .muted{color:var(--sub);font-size:.78rem}
+.seg{border:1px solid var(--border);border-radius:10px;padding:10px;margin-top:10px;background:#fafbfc}
+.seg-head{display:flex;justify-content:space-between;align-items:center;font-size:.82rem;font-weight:bold;color:#374151;margin-bottom:6px}
+.seg-del{background:none;border:none;color:var(--danger);font-size:.8rem;cursor:pointer;padding:2px 4px}
 </style>
 </head>
 <body>
@@ -59,30 +62,18 @@ table.wd input[type=text]{padding:6px 8px;font-size:15px}
 
 <div class="card">
   <h2>2. 条件を入力</h2>
-  <label>自然文で指定（例：6月の平日18時開始 ／ 月水金は19時から、火曜は21時から、木曜はなし、土日は13時から ／ 6月の明日以降の平日18時半から、18日は除く、7月の15日まで）</label>
+  <label>自然文で指定（例：6月の平日18時開始 ／ 月水金は19時から、火曜は21時から、木曜はなし、土日祝は13時から ／ 11月平日夜、土日祝昼夜、12月平日夜 ／ 6月の明日以降の平日18時半から、18日は除く、7月の15日まで）</label>
   <div class="row">
     <input type="text" id="nlInput" placeholder="6月の平日18時開始">
     <button class="btn btn-sub" onclick="applyNL()">反映</button>
   </div>
 
-  <label style="margin-top:14px">期間</label>
-  <div class="row">
-    <input type="date" id="startDate"><span>〜</span><input type="date" id="endDate">
-  </div>
-  <label>除外日（カンマ区切り 例: 6/18, 6/25）</label>
-  <input type="text" id="exclInput" placeholder="なし">
+  <p class="hint" style="margin-top:12px">曜日ごとの設定：チェック=候補に含める／時刻欄は「19:00」「19:00,21:00」「朝,昼,夜」、空欄=日付のみ。月によって条件を変えるときは期間を追加してください。</p>
+  <div id="segs"></div>
+  <button class="btn btn-sub" style="margin-top:8px" onclick="addSeg();regen()">＋ 期間を追加</button>
 
-  <label style="margin-top:10px">曜日ごとの設定（チェック=候補に含める／時刻欄：「19:00」「19:00,21:00」「朝,昼,夜」、空欄=日付のみ）</label>
-  <table class="wd" id="wdTable"></table>
-  <div class="row" style="margin-top:6px">
-    <span class="muted" style="white-space:nowrap">祝日の扱い</span>
-    <select id="holSel">
-      <option value="follow">曜日どおり含める</option>
-      <option value="exclude">除外する</option>
-      <option value="custom">個別設定→</option>
-    </select>
-    <input type="text" id="holTime" placeholder="13:00" style="display:none">
-  </div>
+  <label style="margin-top:14px">除外日（カンマ区切り 例: 6/18, 6/25）</label>
+  <input type="text" id="exclInput" placeholder="なし">
 </div>
 
 <div class="card">
@@ -137,21 +128,31 @@ function normalize(s){
   return s.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
           .replace(/：/g, ':').replace(/[ \t　]/g, '');
 }
+// 曜日句の解釈。「祝」「祝日」を含む場合は holiday:true を付ける（「土日祝」「日曜と祝日」「祝日は除く」など）
 function parseWeekdays(clause){
-  if (/毎日|全日|全部/.test(clause)) return { days: new Set([0,1,2,3,4,5,6]), heijitsu: false };
-  if (/平日/.test(clause)) return { days: new Set([1,2,3,4,5]), heijitsu: true };
-  if (/土日|週末/.test(clause)) return { days: new Set([0,6]), heijitsu: false };
-  if (/祝日/.test(clause) && !/[月火水木金土日]曜/.test(clause)) return { days: new Set(), holiday: true, heijitsu: false };
-  const days = new Set();
-  for (let i = 0; i < clause.length; i++) {
-    const idx = WDCHARS.indexOf(clause[i]);
-    if (idx < 0) continue;
-    if (i > 0 && /[0-9]/.test(clause[i-1])) continue; // 6月 / 20日
-    if (clause[i] === '日' && i > 0 && /[曜祝]/.test(clause[i-1])) continue; // 曜日・祝日の「日」を誤検出しない
-    const nx = clause[i+1];
-    if (nx === '曜' || nx === undefined || /[月火水木金土日はと・0-9な]/.test(nx)) days.add(idx);
+  const holiday = /祝/.test(clause);
+  const c = clause.replace(/祝日?/g, '');
+  let r = null;
+  if (/毎日|全日|全部/.test(c)) r = { days: new Set([0,1,2,3,4,5,6]), heijitsu: false };
+  else if (/平日/.test(c)) r = { days: new Set([1,2,3,4,5]), heijitsu: true };
+  else if (/土日|週末/.test(c)) r = { days: new Set([0,6]), heijitsu: false };
+  else {
+    const days = new Set();
+    for (let i = 0; i < c.length; i++) {
+      const idx = WDCHARS.indexOf(c[i]);
+      if (idx < 0) continue;
+      if (i > 0 && /[0-9]/.test(c[i-1])) continue; // 6月 / 20日
+      if (c[i] === '日' && i > 0 && /[曜]/.test(c[i-1])) continue; // 曜日の「日」を誤検出しない
+      const nx = c[i+1];
+      if (nx === '曜' || nx === undefined || /[月火水木金土日はと・0-9な]/.test(nx)) days.add(idx);
+    }
+    if (days.size) r = { days, heijitsu: false };
   }
-  return days.size ? { days, heijitsu: false } : null;
+  if (holiday) {
+    if (!r) r = { days: new Set(), heijitsu: false };
+    r.holiday = true;
+  }
+  return r;
 }
 function parseTimes(clause){
   if (/なし|除外|除く|休み/.test(clause)) return { type: 'off' };
@@ -260,7 +261,10 @@ function parseNL(input, now){
     const wd = parseWeekdays(cl);
     const tm = parseTimes(cl);
     if (!wd && tm.type === 'none') continue;
-    if (wd && wd.holiday) { holidayRule = { ...tm }; continue; }
+    if (wd && wd.holiday) {
+      holidayRule = { ...tm };
+      if (!wd.days.size) continue; // 「祝日は13時」のように祝日だけの句
+    }
     if (wd && wd.heijitsu) usedHeijitsu = true;
     const targets = wd ? [...wd.days] : [0,1,2,3,4,5,6].filter(d => !(d in rules));
     for (const d of targets) rules[d] = { ...tm };
@@ -293,77 +297,43 @@ function parseNL(input, now){
   return { start, end, rules, holidayRule, usedHeijitsu, exclusions };
 }
 
-/* ===== UI状態 ===== */
-let service = 'chouseisan';
-const wdOrder = [1,2,3,4,5,6,0]; // 月..日
-const $ = id => document.getElementById(id);
-
-function setSvc(s){
-  service = s;
-  $('svcC').classList.toggle('on', s==='chouseisan');
-  $('svcD').classList.toggle('on', s==='densuke');
-}
-function toISO(y, m, d){ return y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0'); }
-function initRange(){
-  const now = new Date();
-  const d = new Date(now.getFullYear(), now.getMonth() + 1, 1); // 翌月をデフォルト
-  $('startDate').value = toISO(d.getFullYear(), d.getMonth()+1, 1);
-  $('endDate').value = toISO(d.getFullYear(), d.getMonth()+1, new Date(d.getFullYear(), d.getMonth()+1, 0).getDate());
-  $('startDate').onchange = regen; $('endDate').onchange = regen; $('exclInput').oninput = regen;
-}
-function initWdTable(){
-  const t = $('wdTable');
-  for (const wd of wdOrder){
-    const tr = document.createElement('tr');
-    tr.innerHTML = '<td><label style="margin:0;color:var(--text)"><input type="checkbox" id="wdC'+wd+'"> '+WDCHARS[wd]+'</label></td>'+
-                   '<td><input type="text" id="wdT'+wd+'" placeholder="19:00 ／ 朝,昼,夜 ／ 空欄=日付のみ"></td>';
-    t.appendChild(tr);
+// 「11月平日夜、土日祝昼夜、12月平日夜」のように月ごとに条件が変わる文を、月の区切りで分けて
+// それぞれ parseNL にかける。月の句は次の月の句が出てくるまで続く（「土日祝昼夜」は11月の条件）。
+// 区切りになるのは、文頭か「、」等の直後にある「N月」で、直後が「N日」「末」「まで」でないもの
+// （「7月の15日まで」「8月末まで」「6月18日と25日は除外」は区切りにしない）。
+// 区切りの月が2種類以上なければ、従来どおり1期間として parseNL の結果だけを返す。
+function parseNLMulti(input, now){
+  now = now || new Date();
+  const text = normalize(input);
+  const re = /(?:^|[、。,;\n])((?:\d{4}年)?(\d{1,2})月(?!曜))/g;
+  const starts = [];
+  let m;
+  while ((m = re.exec(text))) {
+    const pos = m.index + m[0].length - m[1].length;
+    const after = text.slice(m.index + m[0].length);
+    if (/^の?\d{1,2}日|^末|^まで/.test(after)) continue;
+    starts.push({ pos, month: +m[2] });
   }
-  for (const wd of wdOrder){
-    $('wdC'+wd).onchange = regen;
-    $('wdT'+wd).oninput = regen;
+  if (new Set(starts.map(s => s.month)).size < 2) return [parseNL(input, now)];
+  const segs = [];
+  for (let i = 0; i < starts.length; i++) {
+    const from = i === 0 ? 0 : starts[i].pos; // 最初の月より前の句は最初の期間に含める
+    const to = i + 1 < starts.length ? starts[i + 1].pos : text.length;
+    const part = text.slice(from, to).replace(/[、。,;\n]+$/, '');
+    if (part) segs.push(parseNL(part, now));
   }
-  $('holSel').onchange = ()=>{ $('holTime').style.display = $('holSel').value==='custom'?'':'none'; regen(); };
-  $('holTime').oninput = regen;
-}
-function applyNL(){
-  const txt = $('nlInput').value.trim();
-  if (!txt) return;
-  const p = parseNL(txt);
-  $('startDate').value = toISO(p.start.y, p.start.m, p.start.d);
-  $('endDate').value = toISO(p.end.y, p.end.m, p.end.d);
-  // 除外日を期間内の具体日に解決（月指定なしは期間内の全該当月）
-  const sd = new Date(p.start.y, p.start.m - 1, p.start.d);
-  const ed = new Date(p.end.y, p.end.m - 1, p.end.d);
-  const exclStrs = [];
-  for (const ex of p.exclusions){
-    for (let dt = new Date(sd); dt <= ed; dt.setDate(dt.getDate() + 1)){
-      if (dt.getDate() === ex.day && (ex.month === null || dt.getMonth() + 1 === ex.month)){
-        exclStrs.push((dt.getMonth()+1)+'/'+dt.getDate());
-      }
+  // 「12月…、1月…」の1月が前の期間より前に来ないよう、年をそろえる
+  for (let i = 1; i < segs.length; i++) {
+    const prev = segs[i - 1].start, cur = segs[i];
+    if (cur.start.y < prev.y || (cur.start.y === prev.y && cur.start.m < prev.m)) {
+      cur.start = { ...cur.start, y: cur.start.y + 1 };
+      cur.end = { ...cur.end, y: cur.end.y + 1 };
     }
   }
-  $('exclInput').value = [...new Set(exclStrs)].join(', ');
-  for (const wd of [0,1,2,3,4,5,6]){
-    const r = p.rules[wd];
-    $('wdC'+wd).checked = !!r && r.type !== 'off';
-    $('wdT'+wd).value = !r ? '' : r.type==='times' ? r.times.join(',') : r.type==='slots' ? r.slots.join(',') : '';
-  }
-  if (p.holidayRule && p.holidayRule.type === 'off'){
-    // 「祝日は除く／なし」は個別設定(空)ではなく「除外する」に反映する
-    $('holSel').value = 'exclude';
-    $('holTime').style.display = 'none';
-  } else if (p.holidayRule){
-    $('holSel').value = 'custom';
-    $('holTime').style.display = '';
-    $('holTime').value = p.holidayRule.type==='times' ? p.holidayRule.times.join(',') :
-                         p.holidayRule.type==='slots' ? p.holidayRule.slots.join(',') : '';
-  } else {
-    $('holSel').value = p.usedHeijitsu ? 'exclude' : 'follow';
-    $('holTime').style.display = 'none';
-  }
-  regen();
+  return segs;
 }
+
+// 時刻欄の値 → { type: 'date' | 'times' | 'slots' }
 function parseRowValue(v){
   v = normalize(v);
   if (!v) return { type: 'date' };
@@ -376,34 +346,158 @@ function parseRowValue(v){
   }
   return { type: 'slots', slots: parts };
 }
-function regen(){
-  const sv = $('startDate').value, ev = $('endDate').value;
-  if (!sv || !ev) return;
-  const holMode = $('holSel').value;
-  const holRule = holMode==='custom' ? parseRowValue($('holTime').value) : null;
-  const excl = new Set($('exclInput').value.split(/[,、]/).map(s=>s.trim()).filter(Boolean));
-  const out = [];
-  const sd = new Date(sv + 'T00:00:00'), ed = new Date(ev + 'T00:00:00');
-  for (let dt = new Date(sd); dt <= ed; dt.setDate(dt.getDate() + 1)){
-    const y = dt.getFullYear(), mo = dt.getMonth() + 1, d = dt.getDate();
-    const wd = dt.getDay();
-    if (excl.has(mo+'/'+d) || excl.has(String(d))) continue;
-    const key = y+'-'+String(mo).padStart(2,'0')+'-'+String(d).padStart(2,'0');
-    const isHol = HOLIDAYS.has(key);
-    let rule = null;
-    if (isHol){
-      if (holMode==='exclude') rule = null;
-      else if (holMode==='custom') rule = holRule;
-      else rule = $('wdC'+wd).checked ? parseRowValue($('wdT'+wd).value) : null;
-    } else {
-      rule = $('wdC'+wd).checked ? parseRowValue($('wdT'+wd).value) : null;
+
+function toISO(y, m, d){ return y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0'); }
+function ruleText(r){ return !r ? '' : r.type==='times' ? r.times.join(',') : r.type==='slots' ? r.slots.join(',') : ''; }
+
+// parseNL の結果 → フォーム1期間ぶんの状態
+// { start, end: 'YYYY-MM-DD', wd: {曜日idx: {on, val}}, holMode: 'follow'|'exclude'|'custom', holVal, excl: ['M/D', …] }
+function segFromParsed(p){
+  const seg = { start: toISO(p.start.y, p.start.m, p.start.d), end: toISO(p.end.y, p.end.m, p.end.d), wd: {}, holMode: 'follow', holVal: '', excl: [] };
+  // 除外日を期間内の具体日に解決（月指定なしは期間内の全該当月）
+  const sd = new Date(p.start.y, p.start.m - 1, p.start.d);
+  const ed = new Date(p.end.y, p.end.m - 1, p.end.d);
+  for (const ex of p.exclusions){
+    for (let dt = new Date(sd); dt <= ed; dt.setDate(dt.getDate() + 1)){
+      if (dt.getDate() === ex.day && (ex.month === null || dt.getMonth() + 1 === ex.month)){
+        seg.excl.push((dt.getMonth()+1)+'/'+dt.getDate());
+      }
     }
-    if (!rule) continue;
-    const dateStr = mo+'/'+d+'('+WDCHARS[wd]+(isHol?'祝':'')+')';
-    if (rule.type==='times') for (const t of rule.times) out.push(dateStr+' '+t+'〜');
-    else if (rule.type==='slots') for (const s of rule.slots) out.push(dateStr+' '+s);
-    else out.push(dateStr);
   }
+  seg.excl = [...new Set(seg.excl)];
+  for (const wd of [0,1,2,3,4,5,6]){
+    const r = p.rules[wd];
+    seg.wd[wd] = { on: !!r && r.type !== 'off', val: ruleText(r) };
+  }
+  if (p.holidayRule && p.holidayRule.type === 'off'){
+    seg.holMode = 'exclude'; // 「祝日は除く／なし」は個別設定(空)ではなく「除外する」
+  } else if (p.holidayRule){
+    seg.holMode = 'custom'; seg.holVal = ruleText(p.holidayRule);
+    // 「土日祝13時」のように土・日・祝が同じ条件なら「土日と同じ」にする（あとで土日の時刻を変えると祝日も追従する）
+    const sat = seg.wd[6], sun = seg.wd[0];
+    if (sat.on && sun.on && sat.val === sun.val && sun.val === seg.holVal && p.holidayRule.type !== 'none') seg.holMode = 'weekend';
+  } else {
+    seg.holMode = p.usedHeijitsu ? 'exclude' : 'follow';
+  }
+  return seg;
+}
+
+// 祝日の扱い「土日と同じ」：日曜の設定を使う（日曜がオフなら土曜）。どちらもオフなら候補にしない
+function weekendRule(seg){
+  const w = seg.wd[0] && seg.wd[0].on ? seg.wd[0] : seg.wd[6] && seg.wd[6].on ? seg.wd[6] : null;
+  return w ? parseRowValue(w.val) : null;
+}
+
+// フォームの期間（複数）＋除外日 → 候補の行。日付順に並べ、重複は除く
+function genCandidates(segs, exclList){
+  const excl = new Set(exclList);
+  const items = [];
+  segs.forEach((seg, si) => {
+    if (!seg.start || !seg.end) return;
+    const holRule = seg.holMode==='custom' ? parseRowValue(seg.holVal) : null;
+    const sd = new Date(seg.start + 'T00:00:00'), ed = new Date(seg.end + 'T00:00:00');
+    for (let dt = new Date(sd); dt <= ed; dt.setDate(dt.getDate() + 1)){
+      const y = dt.getFullYear(), mo = dt.getMonth() + 1, d = dt.getDate();
+      const wd = dt.getDay();
+      if (excl.has(mo+'/'+d) || excl.has(String(d))) continue;
+      const isHol = HOLIDAYS.has(toISO(y, mo, d));
+      let rule = null;
+      if (isHol && seg.holMode==='exclude') rule = null;
+      else if (isHol && seg.holMode==='custom') rule = holRule;
+      else if (isHol && seg.holMode==='weekend') rule = weekendRule(seg);
+      else rule = seg.wd[wd] && seg.wd[wd].on ? parseRowValue(seg.wd[wd].val) : null;
+      if (!rule) continue;
+      const dateStr = mo+'/'+d+'('+WDCHARS[wd]+(isHol?'祝':'')+')';
+      const lines = rule.type==='times' ? rule.times.map(t => dateStr+' '+t+'〜')
+                  : rule.type==='slots' ? rule.slots.map(s => dateStr+' '+s) : [dateStr];
+      lines.forEach((line, li) => items.push({ t: dt.getTime(), si, li, line }));
+    }
+  });
+  items.sort((a, b) => a.t - b.t || a.si - b.si || a.li - b.li);
+  return [...new Set(items.map(x => x.line))];
+}
+
+/* ===== UI状態 ===== */
+let service = 'chouseisan';
+const wdOrder = [1,2,3,4,5,6,0]; // 月..日
+const $ = id => document.getElementById(id);
+
+function setSvc(s){
+  service = s;
+  $('svcC').classList.toggle('on', s==='chouseisan');
+  $('svcD').classList.toggle('on', s==='densuke');
+}
+// 期間ブロック（期間・曜日ごとの設定・祝日の扱い）を1つ追加する。seg を渡すとその内容で埋める
+function addSeg(seg){
+  if (!seg){
+    // 既定：最後の期間の翌月（期間がなければ翌月）
+    const last = [...document.querySelectorAll('#segs .seg')].pop();
+    const base = last && last.querySelector('.ed').value ? new Date(last.querySelector('.ed').value + 'T00:00:00') : new Date();
+    const d = new Date(base.getFullYear(), base.getMonth() + 1, 1);
+    seg = { start: toISO(d.getFullYear(), d.getMonth()+1, 1),
+            end: toISO(d.getFullYear(), d.getMonth()+1, new Date(d.getFullYear(), d.getMonth()+1, 0).getDate()),
+            wd: {}, holMode: 'follow', holVal: '' };
+  }
+  const el = document.createElement('div');
+  el.className = 'seg';
+  let rows = '';
+  for (const wd of wdOrder){
+    rows += '<tr><td><label style="margin:0;color:var(--text)"><input type="checkbox" class="wdC" data-wd="'+wd+'"> '+WDCHARS[wd]+'</label></td>'+
+            '<td><input type="text" class="wdT" data-wd="'+wd+'" placeholder="19:00 ／ 朝,昼,夜 ／ 空欄=日付のみ"></td></tr>';
+  }
+  el.innerHTML =
+    '<div class="seg-head"><span class="seg-title"></span><button type="button" class="seg-del">この期間を削除</button></div>'+
+    '<div class="row"><input type="date" class="sd"><span>〜</span><input type="date" class="ed"></div>'+
+    '<table class="wd">'+rows+'</table>'+
+    '<div class="row" style="margin-top:6px"><span class="muted" style="white-space:nowrap">祝日の扱い</span>'+
+    '<select class="holSel"><option value="follow">曜日どおり含める</option><option value="weekend">土日と同じ</option><option value="exclude">除外する</option><option value="custom">個別設定→</option></select>'+
+    '<input type="text" class="holTime" placeholder="13:00 ／ 昼,夜" style="display:none"></div>';
+  $('segs').appendChild(el);
+  const q = s => el.querySelector(s);
+  q('.sd').value = seg.start; q('.ed').value = seg.end;
+  for (const wd of wdOrder){
+    const w = seg.wd[wd] || { on: false, val: '' };
+    q('.wdC[data-wd="'+wd+'"]').checked = w.on;
+    q('.wdT[data-wd="'+wd+'"]').value = w.val;
+  }
+  q('.holSel').value = seg.holMode;
+  q('.holTime').value = seg.holVal || '';
+  q('.holTime').style.display = seg.holMode==='custom' ? '' : 'none';
+  el.addEventListener('input', regen);
+  el.addEventListener('change', e => {
+    if (e.target.classList.contains('holSel')) q('.holTime').style.display = e.target.value==='custom' ? '' : 'none';
+    regen();
+  });
+  q('.seg-del').onclick = () => { el.remove(); renumberSegs(); regen(); };
+  renumberSegs();
+}
+function renumberSegs(){
+  const els = [...document.querySelectorAll('#segs .seg')];
+  els.forEach((el, i) => {
+    el.querySelector('.seg-title').textContent = els.length > 1 ? '期間' + (i + 1) : '期間';
+    el.querySelector('.seg-del').style.display = els.length > 1 ? '' : 'none';
+  });
+}
+function readSegs(){
+  return [...document.querySelectorAll('#segs .seg')].map(el => {
+    const q = s => el.querySelector(s);
+    const wd = {};
+    for (const w of wdOrder) wd[w] = { on: q('.wdC[data-wd="'+w+'"]').checked, val: q('.wdT[data-wd="'+w+'"]').value };
+    return { start: q('.sd').value, end: q('.ed').value, wd, holMode: q('.holSel').value, holVal: q('.holTime').value };
+  });
+}
+function applyNL(){
+  const txt = $('nlInput').value.trim();
+  if (!txt) return;
+  const segs = parseNLMulti(txt).map(segFromParsed);
+  $('segs').innerHTML = '';
+  segs.forEach(s => addSeg(s));
+  $('exclInput').value = [...new Set(segs.flatMap(s => s.excl))].join(', ');
+  regen();
+}
+function regen(){
+  const excl = $('exclInput').value.split(/[,、]/).map(s=>s.trim()).filter(Boolean);
+  const out = genCandidates(readSegs(), excl);
   $('preview').value = out.join('\n');
   $('count').textContent = out.length + '件の候補';
 }
@@ -462,8 +556,8 @@ function copyLink(){
   });
 }
 
-initRange();
-initWdTable();
+addSeg();
+$('exclInput').oninput = regen;
 </script>
 </body>
 </html>
