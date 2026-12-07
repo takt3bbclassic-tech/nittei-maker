@@ -8,6 +8,7 @@
 - `index.html` … 画面・パーサー・候補生成をすべて内包（ビルドなし、素の JS）
   - `parseNL(input, now)` … 自然文 → `{start, end, rules, holidayRule, usedHeijitsu, exclusions}`。`now` を渡せるのでテストで日付を固定できる
   - `normalize` / `parseWeekdays` / `parseTimes` … 全角→半角、曜日句、時刻句（「午後7時」「18時半」「朝,昼,夜」など）
+    - `normalize` は「12/8」→「12月8日」、「12月8日〜25」→「12月8日から25日まで」の書き換えもする（左が「N日」のときだけ。時刻の範囲には触れない）
   - `parseNLMulti(input, now)` … 「11月平日夜、土日祝昼夜、12月平日夜」のように月の句で区切って期間ごとに `parseNL` にかける。区切りの月が1種類なら従来どおり1期間
   - `segFromParsed` → フォーム1期間ぶんの状態、`genCandidates(segs, excl)` → 候補の行（DOM に依存しない純粋関数。テスト対象）
   - 画面は「期間ブロック」（期間・曜日ごとの設定・祝日の扱い）を複数持てる。`applyNL()` が解釈結果を期間ブロックと除外日へ反映し、`regen()` がプレビューを作る。プレビューは手で編集でき、その内容がそのまま送信される

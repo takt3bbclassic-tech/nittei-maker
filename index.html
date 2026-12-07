@@ -62,7 +62,7 @@ table.wd input[type=text]{padding:6px 8px;font-size:15px}
 
 <div class="card">
   <h2>2. 条件を入力</h2>
-  <label>自然文で指定（例：6月の平日18時開始 ／ 月水金は19時から、火曜は21時から、木曜はなし、土日祝は13時から ／ 11月平日夜、土日祝昼夜、12月平日夜 ／ 6月の明日以降の平日18時半から、18日は除く、7月の15日まで）</label>
+  <label>自然文で指定（例：6月の平日18時開始 ／ 月水金は19時から、火曜は21時から、木曜はなし、土日祝は13時から ／ 11月平日夜、土日祝昼夜、12月平日夜 ／ 12/8〜25の平日19時 ／ 6月の明日以降の平日18時半から、18日は除く、7月の15日まで）</label>
   <div class="row">
     <input type="text" id="nlInput" placeholder="6月の平日18時開始">
     <button class="btn btn-sub" onclick="applyNL()">反映</button>
@@ -125,8 +125,16 @@ const HOLIDAYS = new Set([
 const WDCHARS = '日月火水木金土';
 
 function normalize(s){
-  return s.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
-          .replace(/：/g, ':').replace(/[ \t　]/g, '');
+  s = s.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0))
+       .replace(/：/g, ':').replace(/／/g, '/');
+  // 「12/8」「2026/12/8」→「12月8日」
+  s = s.replace(/(?:(\d{4})\/)?(\d{1,2})\/(\d{1,2})(?![\d:\/])/g, (w, y, m, d) =>
+    (+m >= 1 && +m <= 12 && +d >= 1 && +d <= 31) ? (y ? y + '年' : '') + m + '月' + d + '日' : w);
+  // 日付の範囲「12月8日〜25日」「12月8日〜12月25日」「8日〜25」→「…から…まで」
+  // （左が「N日」のときだけ。「19時〜21時」のような時刻の範囲には触れない）
+  s = s.replace(/(\d{1,2})日[ \t　]*[~〜～\-－−–‐][ \t　]*((?:\d{4}年)?(?:\d{1,2}月)?)(\d{1,2})日?(?![\d時:分半])/g,
+    (w, d1, mo2, d2) => d1 + '日から' + mo2 + d2 + '日まで');
+  return s.replace(/[ \t　]/g, '');
 }
 // 曜日句の解釈。「祝」「祝日」を含む場合は holiday:true を付ける（「土日祝」「日曜と祝日」「祝日は除く」など）
 function parseWeekdays(clause){
@@ -300,7 +308,7 @@ function parseNL(input, now){
 // 「11月平日夜、土日祝昼夜、12月平日夜」のように月ごとに条件が変わる文を、月の区切りで分けて
 // それぞれ parseNL にかける。月の句は次の月の句が出てくるまで続く（「土日祝昼夜」は11月の条件）。
 // 区切りになるのは、文頭か「、」等の直後にある「N月」で、直後が「N日」「末」「まで」でないもの
-// （「7月の15日まで」「8月末まで」「6月18日と25日は除外」は区切りにしない）。
+// （「7月の15日まで」「8月末まで」「6月18日と25日は除外」は区切りにしない。「12月8日から」は区切りにする）。
 // 区切りの月が2種類以上なければ、従来どおり1期間として parseNL の結果だけを返す。
 function parseNLMulti(input, now){
   now = now || new Date();
@@ -311,7 +319,7 @@ function parseNLMulti(input, now){
   while ((m = re.exec(text))) {
     const pos = m.index + m[0].length - m[1].length;
     const after = text.slice(m.index + m[0].length);
-    if (/^の?\d{1,2}日|^末|^まで/.test(after)) continue;
+    if (/^の?\d{1,2}日(?!から|以降)|^末|^まで/.test(after)) continue; // 「12月8日から」は区切りにする
     starts.push({ pos, month: +m[2] });
   }
   if (new Set(starts.map(s => s.month)).size < 2) return [parseNL(input, now)];

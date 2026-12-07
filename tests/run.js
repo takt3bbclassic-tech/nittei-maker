@@ -152,5 +152,34 @@ t('土日と祝日で条件が違えば「個別設定」のまま', () => {
   assert.strictEqual(seg2.holMode, 'custom');
 });
 
+// 5) スラッシュの日付と「〜」の範囲（2026-12-07 追加）
+const range = (s, now = '2026-12-07') => parseNLMulti(s, D(now)).map(p => `${p.start.y}/${p.start.m}/${p.start.d}-${p.end.y}/${p.end.m}/${p.end.d}`).join(' ; ');
+t('日付の範囲のいろいろな書き方', () => {
+  for (const s of ['12/8~25の平日19時', '12/8〜25の平日19時', '12/8～25 平日19時', '12/8 〜 25 19時', '12/8〜12/25の平日19時',
+                   '12/8-12/25の平日19時', '１２／８〜２５の平日１９時', '12月8日〜25日の平日19時', '12月8日〜12月25日の平日19時',
+                   '8日〜25日の平日19時', '12/8から12/25まで平日19時', '2026/12/8〜2026/12/25の平日19時']) {
+    assert.strictEqual(range(s), '2026/12/8-2026/12/25', s);
+  }
+});
+t('12/8以降・12/28〜1/8', () => {
+  assert.strictEqual(range('12/8以降の平日19時'), '2026/12/8-2026/12/31');
+  assert.strictEqual(range('12/28〜1/8の平日19時'), '2026/12/28-2027/1/8');
+});
+t('範囲指定でも時刻は崩れない', () => {
+  const p = parseNLMulti('12/8 〜 25 19時', D('2026-12-07'))[0];
+  assert.deepStrictEqual(plain(p.rules[1]), { type: 'times', times: ['19:00'] });
+  const q = parseNLMulti('12/8〜25の平日19時〜21時', D('2026-12-07'))[0];
+  assert.deepStrictEqual(plain(q.rules[1]), plain(parseNL('平日19時〜21時', D('2026-12-07')).rules[1]));
+});
+t('12/18は除く', () => {
+  const L = lines('12/8〜25の平日夜、12/18は除く', '2026-12-07');
+  assert.ok(L.includes('12/8(火) 夜') && L.includes('12/25(金) 夜'));
+  assert.ok(!L.some(l => l.startsWith('12/18(') || l.startsWith('12/7(') || l.startsWith('12/28(')));
+});
+t('範囲指定と月ごとの指定の組み合わせ', () => {
+  assert.strictEqual(range('12/8〜25の平日夜、1月の平日夜'), '2026/12/8-2026/12/25 ; 2027/1/1-2027/1/31');
+  assert.strictEqual(range('12/28〜1/8の平日19時'), '2026/12/28-2027/1/8');
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
